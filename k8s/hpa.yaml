@@ -1,0 +1,56 @@
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: snowflake-data-api-hpa
+  namespace: data-platform
+  labels:
+    app:  snowflake-data-api
+    team: data-platform
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind:       Deployment
+    name:       snowflake-data-api
+
+  minReplicas: 3
+  maxReplicas: 12
+
+  metrics:
+    # Scale on CPU utilisation
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type:               Utilization
+          averageUtilization: 65
+
+    # Scale on memory pressure
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type:               Utilization
+          averageUtilization: 80
+
+    # Scale on incoming request rate via DataDog external metric
+    - type: External
+      external:
+        metric:
+          name: datadogmetric@data-platform:snowflake-data-api-rps
+        target:
+          type:         AverageValue
+          averageValue: "500"    # scale when avg RPS per pod exceeds 500
+
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+        - type:          Pods
+          value:         2
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300   # wait 5 min before scaling down
+      policies:
+        - type:          Pods
+          value:         1
+          periodSeconds: 120

@@ -1,0 +1,95 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Local development stack
+#   docker compose up -d
+#   curl http://localhost:8080/health
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── Microservice ────────────────────────────────────────────────────────────
+  data-api:
+    build:
+      context: .
+      target: runtime
+    image: apptio/snowflake-data-api:local
+    container_name: data-api
+    ports:
+      - "8080:8080"
+    environment:
+      SERVER_HOST:       "0.0.0.0"
+      SERVER_PORT:       "8080"
+      # Snowflake – override with real values or use a .env file
+      SNOWFLAKE_ACCOUNT:   ${SNOWFLAKE_ACCOUNT:-my_account}
+      SNOWFLAKE_USER:      ${SNOWFLAKE_USER:-my_user}
+      SNOWFLAKE_PASSWORD:  ${SNOWFLAKE_PASSWORD:-my_password}
+      SNOWFLAKE_DATABASE:  ${SNOWFLAKE_DATABASE:-APPTIO_COST_DB}
+      SNOWFLAKE_SCHEMA:    ${SNOWFLAKE_SCHEMA:-COST_SCHEMA}
+      SNOWFLAKE_WAREHOUSE: ${SNOWFLAKE_WAREHOUSE:-COMPUTE_WH}
+      SNOWFLAKE_ROLE:      ${SNOWFLAKE_ROLE:-DATA_ENGINEER}
+      # DataDog – point to the local agent
+      DD_AGENT_HOST:       datadog-agent
+      DD_STATSD_PORT:      "8125"
+      DD_METRICS_ENABLED:  "true"
+    depends_on:
+      datadog-agent:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 30s
+      timeout:  10s
+      retries:  3
+    restart: unless-stopped
+    networks:
+      - app-net
+
+  # ── DataDog Agent (DogStatsD) ───────────────────────────────────────────────
+  datadog-agent:
+    image: gcr.io/datadoghq/agent:7
+    container_name: datadog-agent
+    environment:
+      DD_API_KEY:           ${DD_API_KEY:-local_dev_key}
+      DD_DOGSTATSD_NON_LOCAL_TRAFFIC: "true"
+      DD_LOGS_ENABLED:      "true"
+      DD_APM_ENABLED:       "false"
+    ports:
+      - "8125:8125/udp"   # DogStatsD
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /proc:/host/proc:ro
+      - /sys/fs/cgroup:/host/sys/fs/cgroup:ro
+    networks:
+      - app-net
+
+  # ── Prometheus + Grafana for local observability ────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.49.1
+    container_name: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    networks:
+      - app-net
+
+  grafana:
+    image: grafana/grafana:10.2.3
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - app-net
+
+networks:
+  app-net:
+    driver: bridge
+
+volumes:
+  grafana-data:

@@ -1,0 +1,130 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: snowflake-data-api
+  namespace: data-platform
+  labels:
+    app:     snowflake-data-api
+    team:    data-platform
+    version: "1.0.0"
+  annotations:
+    # Trigger ArgoCD auto-sync when image tag changes
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: snowflake-data-api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge:       1
+      maxUnavailable: 0          # zero-downtime deploys
+  template:
+    metadata:
+      labels:
+        app:     snowflake-data-api
+        version: "1.0.0"
+      annotations:
+        # DataDog APM + DogStatsD auto-discovery
+        ad.datadoghq.com/data-api.check_names:   '["openmetrics"]'
+        ad.datadoghq.com/data-api.init_configs:  '[{}]'
+        ad.datadoghq.com/data-api.instances: |
+          [{"prometheus_url": "http://%%host%%:8080/metrics",
+            "namespace": "apptio_dataapi",
+            "metrics": ["*"]}]
+    spec:
+      # Spread pods across nodes for HA
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: snowflake-data-api
+
+      containers:
+        - name: data-api
+          image: ghcr.io/apptio/snowflake-data-api:latest
+          imagePullPolicy: Always
+          ports:
+            - name:          http
+              containerPort: 8080
+              protocol:      TCP
+
+          # ── Environment: ConfigMap ──────────────────────────────────────
+          envFrom:
+            - configMapRef:
+                name: snowflake-data-api-config
+
+          # ── Environment: Secrets ────────────────────────────────────────
+          env:
+            - name: SNOWFLAKE_ACCOUNT
+              valueFrom:
+                secretKeyRef:
+                  name: snowflake-credentials
+                  key:  account
+            - name: SNOWFLAKE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: snowflake-credentials
+                  key:  user
+            - name: SNOWFLAKE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: snowflake-credentials
+                  key:  password
+            - name: DD_AGENT_HOST
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP    # DogStatsD runs on every node
+
+          # ── Health probes ───────────────────────────────────────────────
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 40
+            periodSeconds:       15
+            failureThreshold:    3
+
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds:       10
+            failureThreshold:    3
+
+          # ── Resource limits ─────────────────────────────────────────────
+          resources:
+            requests:
+              cpu:    "250m"
+              memory: "512Mi"
+            limits:
+              cpu:    "1000m"
+              memory: "1Gi"
+
+          # ── Security ────────────────────────────────────────────────────
+          securityContext:
+            runAsNonRoot:             true
+            runAsUser:                1000
+            readOnlyRootFilesystem:   true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+
+          volumeMounts:
+            - name:      tmp
+              mountPath: /tmp
+            - name:      logs
+              mountPath: /var/log/dataapi
+
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: logs
+          emptyDir: {}
+
+      # Fastest pod scheduling for bursty load
+      terminationGracePeriodSeconds: 30

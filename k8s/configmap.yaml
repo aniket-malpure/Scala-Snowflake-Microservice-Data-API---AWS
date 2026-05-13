@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: snowflake-data-api-config
+  namespace: data-platform
+  labels:
+    app:     snowflake-data-api
+    team:    data-platform
+    version: "1.0.0"
+data:
+  SERVER_HOST:         "0.0.0.0"
+  SERVER_PORT:         "8080"
+  SNOWFLAKE_DATABASE:  "APPTIO_COST_DB"
+  SNOWFLAKE_SCHEMA:    "COST_SCHEMA"
+  SNOWFLAKE_WAREHOUSE: "COMPUTE_WH"
+  SNOWFLAKE_ROLE:      "DATA_ENGINEER"
+  DD_METRICS_ENABLED:  "true"
+  DD_STATSD_PORT:      "8125"
+  SPARK_SNOWFLAKE_TABLE: "COST_RECORDS"
+  SPARK_PARTITIONS:      "200"
